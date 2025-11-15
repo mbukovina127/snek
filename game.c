@@ -109,11 +109,17 @@ int update_snek(SNEK* s) {
 volatile int last_input = 0;
 pthread_mutex_t input_lock;
 
+static struct termios orig_termios;
+
 void enable_raw_mode() {
     struct termios t;
+    tcgetattr(STDIN_FILENO, &orig_termios);
     tcgetattr(STDIN_FILENO, &t);
     t.c_lflag &= ~(ICANON | ECHO);
     tcsetattr(STDIN_FILENO, TCSANOW, &t);
+}
+void disable_raw_mode() {
+    tcsetattr(STDIN_FILENO, TCSANOW, &orig_termios);
 }
 
 void* input_thread(void *arg) {
@@ -157,25 +163,25 @@ int main(int argc, char const *argv[])
     // creating a map array
     // char *map = calloc(sizeof(int), ROWS * (COLS+1));
     char map[ROWS * (COLS + 1)] = {0x20};
+        printf("\033[2J\033[H");    
 
     // Render loop
     while (1)
     {
         // clearing buffer
-        printf("\033[2J\033[H");    
+        printf("\033[H");    
         get_input(snake);
         if (update_snek(snake))
         {
-            exit(1); // TODO for now
+            break; // TODO for now
         }
         draw_map(map, snake);
         write(1, map, ROWS* (COLS+1));
-        
-
-        sleep(1);
+        usleep(500 * 1000);   
     }
 
     getchar();
+    disable_raw_mode();
     return 0;
 }
 
