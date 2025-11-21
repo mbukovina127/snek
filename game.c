@@ -19,7 +19,6 @@ typedef struct snake_chunk {
     int pos_y;
     struct snake_chunk *next;
 } CHUNK;
-
 typedef struct snake
 {    
     int dir;
@@ -145,10 +144,13 @@ int main(int argc, char const *argv[])
     SNEK *snake = malloc(sizeof(SNEK));
     snake->dir = UP;
     CHUNK *new = alloc_chunk(ROWS/2, COLS/2 -2, NULL);
+    new->next = snake->body;
     snake->body = new;
     new = alloc_chunk(ROWS/2, COLS/2 - 1, snake->body);
+    new->next = snake->body;
     snake->body = new;
     new = alloc_chunk(ROWS/2, COLS/2, snake->body);
+    new->next = snake->body;
     snake->body = new;
 
     // input reading
