@@ -5,7 +5,13 @@
 #include <sched.h>
 #include <pthread.h>
 #include <termios.h>
+#include <time.h>
 #include "game.h"
+
+#define ROWS 20
+#define COLS 20
+#define SIZE ROWS*(COLS+1)
+char FOOD[2] = {-1};
 
 enum direction {
     UP,
@@ -24,6 +30,35 @@ typedef struct snake
     int dir;
     CHUNK *body;
 } SNEK;
+
+// input for
+volatile int last_input = 0;
+pthread_mutex_t input_lock;
+
+static struct termios orig_termios;
+
+void enable_raw_mode() {
+    struct termios t;
+    tcgetattr(STDIN_FILENO, &orig_termios);
+    tcgetattr(STDIN_FILENO, &t);
+    t.c_lflag &= ~(ICANON | ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &t);
+}
+void disable_raw_mode() {
+    tcsetattr(STDIN_FILENO, TCSANOW, &orig_termios);
+}
+void* input_thread(void *arg) {
+    int ch;
+    enable_raw_mode();
+    while (1)
+    {
+        ch = getchar();
+        pthread_mutex_lock(&input_lock);
+        last_input = ch;
+        pthread_mutex_unlock(&input_lock);
+    }
+    return NULL;
+}
 
 
 // conversion of direction to positional change
@@ -47,16 +82,17 @@ int get_y_dir(SNEK* s) {
 CHUNK *alloc_chunk(int pos_x, int pos_y, CHUNK *next) {
     CHUNK *new = malloc(sizeof(CHUNK));
     new->pos_x = pos_x;
-    new->pos_x = pos_y;
-    new->next = NULL;
+    new->pos_y = pos_y;
+    new->next = next;
     return new;
 }
 // adding a snake chunk depending on the snake direction
 // TODO: I could add it as the last chunk but whatever we will see
-int add_chunk(SNEK* s) {
+int add_chunk(SNEK* s, int x, int y) 
+{
     CHUNK *new = alloc_chunk(
-        s->body->pos_x + get_x_dir(s),
-        s->body->pos_y + get_y_dir(s),
+        x,
+        y,
         s->body  
     );
     if (new == NULL)
@@ -76,16 +112,30 @@ int update_snek(SNEK* s) {
     
     int prev_x = temp->pos_x;
     int prev_y = temp->pos_y;
-    temp->pos_x += get_x_dir(s);
-    temp->pos_y += get_y_dir(s);
+    int new_x = prev_x;
+    int new_y = prev_y;
+    new_x += get_x_dir(s);
+    new_y += get_y_dir(s);
     // collision detection;
     int r_value = 0;
-    if (temp->pos_x == 0 || temp->pos_x == 19 || temp->pos_y == 0 || temp->pos_y == 19)
+    // hitting walls
+    if (new_x == 0 || new_x == 19 || new_y == 0 || new_y == 19)
     {
         r_value = 1;
     }
+    // eating food
+    if (FOOD[0] == new_y && FOOD[1] == new_x)
+    {
+        add_chunk(s, new_x, new_y);
+        FOOD[0] = -1; 
+        return r_value; // no need to continue as a new snake head was added.
+    }
+     
+
 
     // loop to update the snake;
+    temp->pos_x = new_x;
+    temp->pos_y = new_y;
     temp = temp->next;
     while (temp != NULL)
     {
@@ -103,40 +153,24 @@ int update_snek(SNEK* s) {
     return r_value;
 }
 
-
-
-volatile int last_input = 0;
-pthread_mutex_t input_lock;
-
-static struct termios orig_termios;
-
-void enable_raw_mode() {
-    struct termios t;
-    tcgetattr(STDIN_FILENO, &orig_termios);
-    tcgetattr(STDIN_FILENO, &t);
-    t.c_lflag &= ~(ICANON | ECHO);
-    tcsetattr(STDIN_FILENO, TCSANOW, &t);
-}
-void disable_raw_mode() {
-    tcsetattr(STDIN_FILENO, TCSANOW, &orig_termios);
-}
-
-void* input_thread(void *arg) {
-    int ch;
-    enable_raw_mode();
-    while (1)
-    {
-        ch = getchar();
-        pthread_mutex_lock(&input_lock);
-        last_input = ch;
-        pthread_mutex_unlock(&input_lock);
-    }
-    return NULL;
-}
-#define ROWS 20
-#define COLS 20
-
 void draw_map(char map[420], SNEK *snake);
+
+void spawn_food(char map[420]) {
+    // random position
+    // check if it is occupied
+    // if yes redo if not place
+    srand(time(NULL));
+    int ran_x = FOOD[0];
+    int ran_y = FOOD[1];
+    while (ran_x == -1 || map[COLS*ran_x + ran_y] != ' ')
+    {
+        ran_x = (rand() % (COLS-1)) +1;
+        ran_y = (rand() % (ROWS-1)) +1;
+    }
+    FOOD[0] = ran_x;
+    FOOD[1] = ran_y;
+    return;
+}
 
 int main(int argc, char const *argv[])
 {
@@ -144,13 +178,10 @@ int main(int argc, char const *argv[])
     SNEK *snake = malloc(sizeof(SNEK));
     snake->dir = UP;
     CHUNK *new = alloc_chunk(ROWS/2, COLS/2 -2, NULL);
-    new->next = snake->body;
     snake->body = new;
     new = alloc_chunk(ROWS/2, COLS/2 - 1, snake->body);
-    new->next = snake->body;
     snake->body = new;
     new = alloc_chunk(ROWS/2, COLS/2, snake->body);
-    new->next = snake->body;
     snake->body = new;
 
     // input reading
@@ -164,8 +195,8 @@ int main(int argc, char const *argv[])
     
     // creating a map array
     // char *map = calloc(sizeof(int), ROWS * (COLS+1));
-    char map[ROWS * (COLS + 1)] = {0x20};
-        printf("\033[2J\033[H");    
+    char map[SIZE];
+    printf("\033[2J\033[H");    
 
     // Render loop
     while (1)
@@ -178,11 +209,11 @@ int main(int argc, char const *argv[])
             break; // TODO for now
         }
         draw_map(map, snake);
-        write(1, map, ROWS* (COLS+1));
+        write(STDOUT_FILENO, map, SIZE);
         usleep(500 * 1000);   
     }
-
-    getchar();
+    printf("\033[2J\033[H");  
+    printf("############################\n############################\n\n         GAME OVER!        \n\n############################\n############################\n");
     disable_raw_mode();
     return 0;
 }
@@ -202,7 +233,7 @@ void draw_map(char map[420], SNEK *snake)
             }
             if (c == COLS - 1)
             {
-                map[COLS * r + c] = '\n'; // Probably unecessary but I want a faster drawing function
+                map[COLS * r + c] = '\n'; // Probably unecessary but I want a simpler print function
                 continue;
             }
         }
@@ -214,6 +245,13 @@ void draw_map(char map[420], SNEK *snake)
         int y = temp->pos_y;
         map[COLS * y + x] = '#';
     }
+    if (FOOD[0] == -1)
+    {
+        spawn_food(map);
+    } else {
+        map[COLS*FOOD[0] + FOOD[1]] = 'g'; 
+    }
+    
 
 }
 
@@ -229,16 +267,16 @@ int get_input(SNEK* s)
         // lowercase
         switch (c | 0x20)
         {
-        case 'w':
+        case 's':
             s->dir = UP;
             break;
-        case 'd':
+        case 'a':
             s->dir = RIGHT;
             break;
-        case 's':
+        case 'w':
             s->dir = DOWN;
             break;
-        case 'a':
+        case 'd':
             s->dir = LEFT;
             break;
         default:
@@ -253,9 +291,9 @@ console size width and height
      game size ->
 
      render loop thread 1{
-         clean buffer - [x]
-         update player posistion
-         handle_colisions and collectibles
+         clean buffer -[x]
+         update player posistion -[x]
+         handle_colisions and collectibles -
          generate new fruit -- with a delay
          get_input
          draw
