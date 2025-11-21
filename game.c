@@ -12,6 +12,9 @@
 #define COLS 20
 #define SIZE ROWS*(COLS+1)
 char FOOD[2] = {-1};
+int Speed = 10;
+int score = 0;
+int mult = 3; // Score and speed multiplier
 
 enum direction {
     UP,
@@ -62,20 +65,20 @@ void* input_thread(void *arg) {
 
 
 // conversion of direction to positional change
-int get_x_dir(SNEK* s) {
-    int dir = s->dir;
-    if (dir == LEFT)
-        return 1;
-    if (dir == RIGHT)    
-        return -1;
-    return 0;
-}
 int get_y_dir(SNEK* s) {
     int dir = s->dir;
-    if (dir == UP)
-        return 1;
-    if (dir == DOWN)
+    if (dir == LEFT)
         return -1;
+    if (dir == RIGHT)    
+        return 1;
+    return 0;
+}
+int get_x_dir(SNEK* s) {
+    int dir = s->dir;
+    if (dir == UP)
+        return -1;
+    if (dir == DOWN)
+        return 1;
     return 0;
 };
 // function to allocate a snake chunk
@@ -102,7 +105,7 @@ int add_chunk(SNEK* s, int x, int y)
     return 0;
 }
 // moving the whole snake // returns 1 if collided
-int update_snek(SNEK* s) {
+int update_snek(SNEK* s, char map[SIZE]) {
     CHUNK *temp = s->body;
     if (temp == NULL)
     {
@@ -117,19 +120,19 @@ int update_snek(SNEK* s) {
     new_x += get_x_dir(s);
     new_y += get_y_dir(s);
     // collision detection;
-    int r_value = 0;
-    // hitting walls
-    if (new_x == 0 || new_x == 19 || new_y == 0 || new_y == 19)
-    {
-        r_value = 1;
-    }
     // eating food
-    if (FOOD[0] == new_y && FOOD[1] == new_x)
+    if (FOOD[0] == new_x && FOOD[1] == new_y)
     {
         add_chunk(s, new_x, new_y);
-        FOOD[0] = -1; 
-        return r_value; // no need to continue as a new snake head was added.
+        pick_food();
+        return 0; // no need to continue as a new snake head was added.
     }
+    // hitting walls
+    if (map[COLS*new_x + new_y] == '@')
+    {
+        return 1; // collision
+    }
+    
      
 
 
@@ -150,7 +153,14 @@ int update_snek(SNEK* s) {
 
         temp = temp->next;
     }
-    return r_value;
+    return 0;
+}
+
+void pick_food()
+{
+    FOOD[0] = -1;
+    Speed += 1 * mult; // increasing game speed
+    score += 1 * mult;
 }
 
 void draw_map(char map[420], SNEK *snake);
@@ -172,14 +182,16 @@ void spawn_food(char map[420]) {
     return;
 }
 
+void render_loop(SNEK *snake, char map[420]);
+
 int main(int argc, char const *argv[])
 {
     // Creating the snake 
     SNEK *snake = malloc(sizeof(SNEK));
     snake->dir = UP;
-    CHUNK *new = alloc_chunk(ROWS/2, COLS/2 -2, NULL);
+    CHUNK *new = alloc_chunk(ROWS/2 + 2, COLS/2, NULL);
     snake->body = new;
-    new = alloc_chunk(ROWS/2, COLS/2 - 1, snake->body);
+    new = alloc_chunk(ROWS/2 + 1, COLS/2, snake->body);
     snake->body = new;
     new = alloc_chunk(ROWS/2, COLS/2, snake->body);
     snake->body = new;
@@ -199,25 +211,32 @@ int main(int argc, char const *argv[])
     printf("\033[2J\033[H");    
 
     // Render loop
-    while (1)
-    {
-        // clearing buffer
-        printf("\033[H");    
-        get_input(snake);
-        if (update_snek(snake))
-        {
-            break; // TODO for now
-        }
-        draw_map(map, snake);
-        write(STDOUT_FILENO, map, SIZE);
-        usleep(500 * 1000);   
-    }
-    printf("\033[2J\033[H");  
-    printf("############################\n############################\n\n         GAME OVER!        \n\n############################\n############################\n");
+    render_loop(snake, map);
+    // settings
     disable_raw_mode();
+    printf("\033[2J\033[H");  
+    printf("####################\n####################\n\n       GAME OVER!\n       SCORE: %d\n####################\n####################\n", score);
+    getchar();
     return 0;
 }
 
+void render_loop(SNEK *snake, char map[420])
+{
+    draw_map(map, snake);
+    while (1)
+    {
+        // clearing buffer
+        printf("\033[H");
+        get_input(snake);
+        if (update_snek(snake, map))
+        {
+            break;
+        }
+        draw_map(map, snake);
+        write(STDOUT_FILENO, map, SIZE);
+        usleep((500 * 1000) * 10 / Speed);
+    }
+}
 
 // TODO: add cherries
 void draw_map(char map[420], SNEK *snake)
@@ -229,7 +248,7 @@ void draw_map(char map[420], SNEK *snake)
             map[COLS*r + c] = 0x20;
             if (c == 0 || r == 0 || c == COLS - 2 || r == ROWS - 1)
             {
-                map[COLS * r + c] = 'O';
+                map[COLS * r + c] = '@';
             }
             if (c == COLS - 1)
             {
@@ -239,11 +258,41 @@ void draw_map(char map[420], SNEK *snake)
         }
     }
     // draw snake
-    for (CHUNK *temp = snake->body; temp != NULL; temp = temp->next)
+    // snake head
+    CHUNK *temp = snake->body;
+    if (temp == NULL)
     {
-        int x = temp->pos_x;
-        int y = temp->pos_y;
-        map[COLS * y + x] = '#';
+        perror("No snake in render loop");
+        exit(1);
+    }
+    int x;
+    int y;
+    char c;
+    switch (snake->dir)
+    {
+    case UP:
+        c = '^';
+        break;
+    case DOWN:
+        c = 'v';
+        break;
+    case LEFT:
+        c = '<';
+        break;
+    case RIGHT:
+        c = '>';
+        break;
+    default:
+        break;
+    }
+    map[COLS * temp->pos_x + temp->pos_y] = c;
+    temp = temp->next;
+    // snake body
+    for (; temp != NULL; temp = temp->next)
+    {
+        x = temp->pos_x;
+        y = temp->pos_y;
+        map[COLS * x + y] = '#';
     }
     if (FOOD[0] == -1)
     {
@@ -267,17 +316,17 @@ int get_input(SNEK* s)
         // lowercase
         switch (c | 0x20)
         {
-        case 's':
-            s->dir = UP;
-            break;
-        case 'a':
-            s->dir = RIGHT;
-            break;
         case 'w':
-            s->dir = DOWN;
+            s->dir = s->dir == DOWN ? DOWN : UP;
             break;
         case 'd':
-            s->dir = LEFT;
+            s->dir = s->dir == LEFT ? LEFT : RIGHT;
+            break;
+        case 's':
+            s->dir = s->dir == UP ? UP : DOWN;
+            break;
+        case 'a':
+            s->dir = s->dir == RIGHT ? RIGHT : LEFT;
             break;
         default:
             break;
