@@ -1,1 +1,3 @@
-Simple snake game in linux console
+Simple snake game in cli. Controls are w,a,s,d
+
+<img src="image.png" width=100>
